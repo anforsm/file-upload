@@ -65,12 +65,6 @@
     .join-row > div { flex: 1; }
     .field { margin-top: 14px; }
 
-    .admin-flag {
-      display: inline-block; margin-left: 8px; font-size: 0.72rem; font-weight: 600;
-      color: var(--accent); border: 1px solid var(--accent); border-radius: 20px;
-      padding: 1px 9px; vertical-align: middle;
-    }
-
     .room-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
     .room-head .who { color: var(--muted); font-size: 0.9rem; }
     .room-head .who b { color: var(--text); }
@@ -118,43 +112,50 @@
 </head>
 <body>
   <h1>Room Files</h1>
-  <p class="lede">Enter a room code to share files. Everyone with the code can upload and download; only an admin can create or remove rooms.</p>
+  <p class="lede">Enter a room code to upload and download files.</p>
 
   <!-- Join -->
   <div id="joinPanel">
     <div class="join-row">
       <div>
-        <label for="roomInput">Room code <button class="link" id="generateBtn" type="button" title="Generate a random code (admin, for a new room)">· generate one</button></label>
+        <label for="roomInput">Room code</label>
         <input type="text" id="roomInput" autocomplete="off" spellcheck="false" placeholder="e.g. team-photos">
       </div>
       <button id="joinBtn">Enter</button>
     </div>
-    <div class="field">
-      <label for="pwInput">Admin password <span style="font-weight:400">— only needed to create rooms, delete, or manage all rooms</span></label>
-      <input type="password" id="pwInput" autocomplete="current-password" placeholder="leave blank to just upload/download">
+  </div>
+
+  <!-- Admin login (#admin-login) -->
+  <div id="adminLogin" class="hidden">
+    <div class="join-row">
+      <div>
+        <label for="pwInput">Admin password</label>
+        <input type="password" id="pwInput" autocomplete="current-password">
+      </div>
+      <button id="loginBtn">Sign in</button>
     </div>
-    <p class="field" id="adminHint" style="margin:0"></p>
-    <div class="field" id="adminEntry"></div>
+    <p class="field" id="loginError" style="margin:0;color:var(--danger)"></p>
+    <p class="field" style="margin:0"><a href="#" id="loginBack">Back</a></p>
   </div>
 
   <!-- Admin: all rooms -->
   <div id="adminView" class="hidden">
     <div class="room-head">
-      <span class="who">All rooms <span class="admin-flag">ADMIN</span></span>
+      <span class="who">Rooms</span>
       <div class="actions">
         <button class="link" id="newRoomBtn" type="button">New room</button>
         <button class="link" id="adminRefreshBtn" type="button">Refresh</button>
-        <button class="link" id="adminBackBtn" type="button">Back</button>
+        <button class="link" id="adminSignOut" type="button">Sign out</button>
       </div>
     </div>
     <ul id="roomList"></ul>
-    <p class="empty hidden" id="roomsEmpty">No rooms yet. Create one above.</p>
+    <p class="empty hidden" id="roomsEmpty">No rooms yet.</p>
   </div>
 
   <!-- Room -->
   <div id="roomView" class="hidden">
     <div class="room-head">
-      <span class="who">Room <b id="roomBadge"></b><span class="admin-flag hidden" id="roomAdminFlag">ADMIN</span></span>
+      <span class="who">Room <b id="roomBadge"></b></span>
       <div class="actions">
         <button class="link hidden" id="allRoomsBtn" type="button">All rooms</button>
         <button class="link hidden" id="deleteRoomBtn" type="button">Delete room</button>
@@ -162,13 +163,11 @@
       </div>
     </div>
 
-    <div id="notFound" class="notice hidden">
-      <b>Room not found.</b> This room doesn’t exist yet — only an admin can create it. Enter the admin password on the previous screen, then create the room.
-    </div>
+    <div id="notFound" class="notice hidden">Room not found.</div>
 
     <div id="roomBody">
       <div class="drop" id="dropzone">
-        <p><b>Choose files</b> or drag &amp; drop them here</p>
+        <p><b>Choose files</b> or drag and drop them here</p>
       </div>
       <input type="file" id="fileInput" multiple class="hidden">
       <div class="progress" id="progressWrap"></div>
@@ -232,75 +231,44 @@
       return isAdmin;
     }
 
-    // ---- join screen ----
-    async function refreshAdminHint() {
-      const hint = $("adminHint"), entry = $("adminEntry");
-      await checkAdmin();
-      if (adminPassword && isAdmin) {
-        hint.innerHTML = 'Signed in as admin. <button class="link" id="signOutBtn" type="button">Sign out</button>';
-        $("signOutBtn").onclick = signOut;
-        entry.innerHTML = '<button id="manageBtn" type="button">Manage all rooms</button>';
-        $("manageBtn").onclick = openAdminView;
-      } else if (adminPassword && !isAdmin) {
-        hint.innerHTML = '<span style="color:var(--danger)">That admin password is not correct.</span> <button class="link" id="signOutBtn" type="button">Clear</button>';
-        $("signOutBtn").onclick = signOut;
-        entry.innerHTML = "";
-      } else {
-        hint.innerHTML = "";
-        entry.innerHTML = "";
-      }
-    }
-
     function signOut() {
       adminPassword = "";
       isAdmin = false;
       localStorage.removeItem(PW_KEY);
-      $("pwInput").value = "";
-      refreshAdminHint();
+      location.hash = "";
     }
 
-    // ---- room lifecycle ----
-    async function joinRoom(code) {
+    // ---- panels ----
+    function hideAll() {
+      for (const id of ["joinPanel", "adminLogin", "adminView", "roomView"]) {
+        $(id).classList.add("hidden");
+      }
+    }
+
+    // ---- join ----
+    function joinRoom(code) {
       const room = (code || "").trim();
       if (!room) { alert("Enter a room code"); return; }
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(room)) {
-        alert("Room code may only contain letters, digits, - and _");
+        alert("Room codes can use letters, digits, - and _ only.");
         return;
       }
-
-      // Adopt any password typed into the field, and validate it.
-      const typed = $("pwInput").value.trim();
-      if (typed) { adminPassword = typed; localStorage.setItem(PW_KEY, typed); }
-      await checkAdmin();
-
-      currentRoom = room;
       location.hash = encodeURIComponent(room);
-      showRoomView();
-      refresh();
     }
 
-    function showRoomView() {
-      $("joinPanel").classList.add("hidden");
-      $("adminView").classList.add("hidden");
+    function openRoom(room) {
+      currentRoom = room;
+      hideAll();
       $("roomView").classList.remove("hidden");
-      $("roomBadge").textContent = currentRoom;
-      $("roomAdminFlag").classList.toggle("hidden", !isAdmin);
-      // Admin-only controls in the room header.
+      $("roomBadge").textContent = room;
       $("deleteRoomBtn").classList.toggle("hidden", !isAdmin);
       $("allRoomsBtn").classList.toggle("hidden", !isAdmin);
+      refresh();
     }
 
     function leaveRoom() {
       currentRoom = null;
       location.hash = "";
-      $("roomView").classList.add("hidden");
-      $("adminView").classList.add("hidden");
-      $("joinPanel").classList.remove("hidden");
-      $("fileList").innerHTML = "";
-      $("progressWrap").innerHTML = "";
-      $("roomInput").value = "";
-      refreshAdminHint();
-      $("roomInput").focus();
     }
 
     // ---- room file listing ----
@@ -313,15 +281,14 @@
         renderFiles(data.files || []);
       } catch (e) {
         if (e.status === 404) {
-          // Room doesn't exist.
           $("roomBody").classList.add("hidden");
-          $("notFound").classList.remove("hidden");
-          // If admin, offer to create it.
-          if (isAdmin && !$("notFound").dataset.wired) {
-            $("notFound").innerHTML =
-              '<b>Room not found.</b> Create it to start sharing files here. ' +
-              '<button class="link" id="createHereBtn" type="button">Create room</button>';
+          const nf = $("notFound");
+          nf.classList.remove("hidden");
+          if (isAdmin) {
+            nf.innerHTML = 'Room not found. <button class="link" id="createHereBtn" type="button">Create it</button>';
             $("createHereBtn").onclick = () => createRoom(currentRoom);
+          } else {
+            nf.textContent = "Room not found.";
           }
         } else {
           alert(e.message);
@@ -452,44 +419,45 @@
     // ---- admin: rooms ----
     async function createRoom(code) {
       const room = (code || "").trim();
-      if (!room) { alert("Enter a room code"); return; }
+      if (!room) return;
       try {
         await api("/api/rooms/create", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ room }),
         });
-        currentRoom = room;
         location.hash = encodeURIComponent(room);
-        showRoomView();
-        refresh();
       } catch (e) {
         alert(e.message);
       }
     }
 
     async function deleteRoom(code) {
-      if (!confirm("Delete room “" + code + "” and ALL its files? This cannot be undone.")) return;
+      if (!confirm("Delete room \"" + code + "\" and all its files?")) return;
       try {
         await api("/api/rooms/delete", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ room: code }),
         });
-        // If we were inside that room, go back to the admin view.
-        if (currentRoom === code) { currentRoom = null; location.hash = ""; }
-        openAdminView();
+        location.hash = "admin";
       } catch (e) {
         alert(e.message);
       }
     }
 
-    async function openAdminView() {
-      if (!(await checkAdmin())) { alert("Admin password required"); return; }
-      $("joinPanel").classList.add("hidden");
-      $("roomView").classList.add("hidden");
+    function showAdminView() {
+      hideAll();
       $("adminView").classList.remove("hidden");
       loadRooms();
+    }
+
+    function showAdminLogin() {
+      hideAll();
+      $("adminLogin").classList.remove("hidden");
+      $("loginError").textContent = "";
+      $("pwInput").value = "";
+      $("pwInput").focus();
     }
 
     async function loadRooms() {
@@ -513,9 +481,8 @@
         const name = document.createElement("div");
         name.className = "name";
         const a = document.createElement("a");
-        a.href = "#";
+        a.href = "#" + encodeURIComponent(r.code);
         a.textContent = r.code;
-        a.onclick = (ev) => { ev.preventDefault(); currentRoom = r.code; location.hash = encodeURIComponent(r.code); showRoomView(); refresh(); };
         name.appendChild(a);
 
         const actions = document.createElement("div");
@@ -537,35 +504,68 @@
       }
     }
 
-    // ---- room code generator ----
-    // Readable code: two short words + a number, e.g. "brave-otter-42".
+    // Readable code: two words + a number, e.g. "brave-otter-42".
     function generateRoomCode() {
       const adjectives = ["brave", "calm", "swift", "bright", "quiet", "bold", "keen", "warm", "clever", "lucky"];
       const nouns = ["otter", "falcon", "cedar", "river", "maple", "comet", "harbor", "meadow", "willow", "ember"];
       const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-      const num = Math.floor(Math.random() * 90) + 10; // 10-99
-      return pick(adjectives) + "-" + pick(nouns) + "-" + num;
+      return pick(adjectives) + "-" + pick(nouns) + "-" + (Math.floor(Math.random() * 90) + 10);
+    }
+
+    // ---- admin login ----
+    async function submitLogin() {
+      const pw = $("pwInput").value.trim();
+      if (!pw) return;
+      adminPassword = pw;
+      localStorage.setItem(PW_KEY, pw);
+      if (await checkAdmin()) {
+        location.hash = "admin";
+      } else {
+        adminPassword = "";
+        localStorage.removeItem(PW_KEY);
+        $("loginError").textContent = "Incorrect password.";
+      }
+    }
+
+    // ---- routing ----
+    // #            -> join screen
+    // #admin-login -> admin sign-in
+    // #admin       -> admin room list (requires valid password)
+    // #<code>      -> a room
+    async function route() {
+      const raw = decodeURIComponent(location.hash.replace(/^#/, ""));
+      await checkAdmin();
+
+      if (raw === "admin-login") { showAdminLogin(); return; }
+      if (raw === "admin") {
+        if (isAdmin) showAdminView();
+        else showAdminLogin();
+        return;
+      }
+      if (raw) { openRoom(raw); return; }
+
+      hideAll();
+      $("joinPanel").classList.remove("hidden");
+      $("roomInput").focus();
     }
 
     // ---- wiring ----
     $("joinBtn").onclick = () => joinRoom($("roomInput").value);
     $("roomInput").addEventListener("keydown", (e) => { if (e.key === "Enter") joinRoom($("roomInput").value); });
-    $("pwInput").addEventListener("keydown", (e) => { if (e.key === "Enter") joinRoom($("roomInput").value); });
-    $("pwInput").addEventListener("change", () => {
-      const v = $("pwInput").value.trim();
-      if (v) { adminPassword = v; localStorage.setItem(PW_KEY, v); refreshAdminHint(); }
-    });
-    $("generateBtn").onclick = () => { $("roomInput").value = generateRoomCode(); $("roomInput").focus(); };
+
+    $("loginBtn").onclick = submitLogin;
+    $("pwInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitLogin(); });
+    $("loginBack").onclick = (e) => { e.preventDefault(); location.hash = ""; };
 
     $("leaveBtn").onclick = leaveRoom;
     $("refreshBtn").onclick = refresh;
-    $("allRoomsBtn").onclick = openAdminView;
+    $("allRoomsBtn").onclick = () => { location.hash = "admin"; };
     $("deleteRoomBtn").onclick = () => deleteRoom(currentRoom);
 
     $("adminRefreshBtn").onclick = loadRooms;
-    $("adminBackBtn").onclick = leaveRoom;
+    $("adminSignOut").onclick = signOut;
     $("newRoomBtn").onclick = () => {
-      const code = prompt("New room code (letters, digits, - and _):", generateRoomCode());
+      const code = prompt("New room code:", generateRoomCode());
       if (code) createRoom(code.trim());
     };
 
@@ -580,14 +580,8 @@
       if (e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files);
     });
 
-    // Deep link: /#room-code jumps straight into a room.
-    window.addEventListener("load", async () => {
-      if ($("pwInput") && adminPassword) $("pwInput").value = adminPassword;
-      await refreshAdminHint();
-      const hash = decodeURIComponent(location.hash.replace(/^#/, ""));
-      if (hash) { currentRoom = hash; showRoomView(); refresh(); }
-      else { $("roomInput").focus(); }
-    });
+    window.addEventListener("hashchange", route);
+    window.addEventListener("load", route);
   </script>
 </body>
 </html>
