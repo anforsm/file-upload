@@ -35,8 +35,12 @@ async fn main() -> Result<(), Error> {
         .without_time() // CloudWatch already timestamps each line
         .init();
 
-    let bucket = std::env::var("BUCKET_NAME")
-        .map_err(|_| Error::from("BUCKET_NAME environment variable is required"))?;
+    // `FILES_BUCKET` is what the spawned `Function -> Bucket` connection injects
+    // (env var is `<BUCKET_NAME>_BUCKET`); `BUCKET_NAME` is honored as a fallback
+    // for manual deploys.
+    let bucket = std::env::var("FILES_BUCKET")
+        .or_else(|_| std::env::var("BUCKET_NAME"))
+        .map_err(|_| Error::from("FILES_BUCKET (or BUCKET_NAME) environment variable is required"))?;
 
     let ttl_secs = std::env::var("URL_TTL_SECS")
         .ok()

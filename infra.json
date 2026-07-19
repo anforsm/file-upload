@@ -1,0 +1,67 @@
+{
+  "components": [
+    {
+      "name": "root-spawned-vpc",
+      "private_subnet_ids": [
+        "subnet-065cf8291f59660a3",
+        "subnet-0fb15f145824490f6"
+      ],
+      "public_subnet_ids": [
+        "subnet-04dd7b80e812bd192",
+        "subnet-070243e3dd9a59570"
+      ],
+      "service_discovery_namespace": "root.spawned.internal",
+      "type": "ImportedNetwork",
+      "vpc_id": "vpc-02c2bada76e8dc56f"
+    },
+    {
+      "name": "spawned-app",
+      "type": "ImportedDomain",
+      "zone_id": "Z04776561ZMAZL6PIQ3H8",
+      "zone_name": "spawned.app"
+    },
+    {
+      "name": "files",
+      "type": "Bucket"
+    },
+    {
+      "name": "api",
+      "type": "Function",
+      "runtime": "provided.al2023",
+      "handler": "bootstrap",
+      "package_type": "zip",
+      "architecture": "arm64",
+      "memory": 256,
+      "timeout": 30,
+      "source": {
+        "git": {
+          "url": "github.com/anforsm/file-upload",
+          "ref": "main",
+          "commands": [
+            "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable",
+            ". \"$HOME/.cargo/env\"",
+            "pip install cargo-lambda || pipx install cargo-lambda",
+            "cargo lambda build --release --arm64 --output-format zip",
+            "cp target/lambda/bootstrap/bootstrap.zip api.zip"
+          ],
+          "artifact": "api.zip"
+        }
+      }
+    }
+  ],
+  "config": {},
+  "connections": [
+    {
+      "from": "api",
+      "to": "files"
+    },
+    {
+      "from": "spawned-app",
+      "to": "api",
+      "host": "files.spawned.app"
+    }
+  ],
+  "platform": "aws",
+  "sha": "d6caf2f7a0fab331e570803a2d437f4fdee89755",
+  "version": "2.0"
+}
