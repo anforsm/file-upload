@@ -1,0 +1,4 @@
+[toolchain]
+# AWS SDK crates require a recent stable. Anything >= 1.94 works.
+channel = "stable"
+targets = ["x86_64-unknown-linux-musl"]

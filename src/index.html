@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Room Files</title>
+  <style>
+    :root {
+      --text: #1a1a1a;
+      --muted: #6b7280;
+      --line: #e5e7eb;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --bg: #fff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      max-width: 680px;
+      margin: 64px auto;
+      padding: 0 20px;
+      line-height: 1.65;
+      color: var(--text);
+      background: var(--bg);
+    }
+    h1 { font-size: 1.6rem; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 4px; }
+    .lede { color: var(--muted); margin: 0 0 32px; }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
+
+    input[type="text"] {
+      font: inherit;
+      padding: 9px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--bg);
+      color: var(--text);
+      width: 100%;
+      transition: border-color 0.15s;
+    }
+    input[type="text"]:focus { outline: none; border-color: var(--accent); }
+
+    button {
+      font: inherit;
+      padding: 9px 16px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      cursor: pointer;
+      font-weight: 550;
+    }
+    button:hover { background: var(--accent-hover); }
+    button.link {
+      background: none; border: none; color: var(--accent);
+      padding: 0; font-weight: 400; font-size: 0.9rem; cursor: pointer;
+    }
+    button.link:hover { text-decoration: underline; }
+
+    .join-row { display: flex; gap: 8px; align-items: flex-end; }
+    .join-row > div { flex: 1; }
+
+    .room-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 24px; }
+    .room-head .who { color: var(--muted); font-size: 0.9rem; }
+    .room-head .who b { color: var(--text); }
+
+    .drop {
+      border: 1px dashed var(--line);
+      border-radius: 10px;
+      padding: 28px 16px;
+      text-align: center;
+      color: var(--muted);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .drop:hover, .drop.drag { border-color: var(--accent); background: #f8faff; }
+    .drop b { color: var(--text); font-weight: 550; }
+    .drop p { margin: 0; }
+
+    .progress { margin-top: 12px; color: var(--muted); font-size: 0.9rem; }
+    .progress div { margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .progress .err { color: #b91c1c; }
+
+    section { margin-top: 40px; }
+    .section-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+    .section-head h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; margin: 0; }
+
+    ul { list-style: none; margin: 0; padding: 0; }
+    li {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 11px 0; border-bottom: 1px solid var(--line);
+    }
+    li:last-child { border-bottom: none; }
+    li .name { flex: 1; min-width: 0; word-break: break-word; }
+    li .size { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .empty { color: var(--muted); padding: 8px 0; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Room Files</h1>
+  <p class="lede">Enter a room code to share files. Everyone with the same code sees the same files.</p>
+
+  <!-- Join -->
+  <div id="joinPanel">
+    <div class="join-row">
+      <div>
+        <label for="roomInput">Room code</label>
+        <input type="text" id="roomInput" autocomplete="off" spellcheck="false" placeholder="e.g. team-photos">
+      </div>
+      <button id="joinBtn">Enter</button>
+    </div>
+  </div>
+
+  <!-- Room -->
+  <div id="roomView" class="hidden">
+    <div class="room-head">
+      <span class="who">Room <b id="roomBadge"></b></span>
+      <button class="link" id="leaveBtn">Leave</button>
+    </div>
+
+    <div class="drop" id="dropzone">
+      <p><b>Choose files</b> or drag &amp; drop them here</p>
+    </div>
+    <input type="file" id="fileInput" multiple class="hidden">
+    <div class="progress" id="progressWrap"></div>
+
+    <section>
+      <div class="section-head">
+        <h2>Files</h2>
+        <button class="link" id="refreshBtn">Refresh</button>
+      </div>
+      <ul id="fileList"></ul>
+      <p class="empty hidden" id="emptyState">No files yet.</p>
+    </section>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let currentRoom = null;
+
+    // ---- helpers ----
+    function fmtSize(b) {
+      if (b < 1024) return b + " B";
+      const u = ["KB", "MB", "GB", "TB"];
+      let n = b / 1024, i = 0;
+      while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+      return n.toFixed(1) + " " + u[i];
+    }
+
+    async function api(path, options) {
+      const res = await fetch(path, options);
+      if (!res.ok) {
+        let msg = "Request failed (" + res.status + ")";
+        try { const j = await res.json(); if (j.error) msg = j.error; } catch (_) {}
+        throw new Error(msg);
+      }
+      return res.json();
+    }
+
+    // ---- room lifecycle ----
+    function joinRoom(code) {
+      const room = (code || "").trim();
+      if (!room) { alert("Enter a room code"); return; }
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(room)) {
+        alert("Room code may only contain letters, digits, - and _");
+        return;
+      }
+      currentRoom = room;
+      location.hash = encodeURIComponent(room);
+      $("joinPanel").classList.add("hidden");
+      $("roomView").classList.remove("hidden");
+      $("roomBadge").textContent = room;
+      refresh();
+    }
+
+    function leaveRoom() {
+      currentRoom = null;
+      location.hash = "";
+      $("roomView").classList.add("hidden");
+      $("joinPanel").classList.remove("hidden");
+      $("fileList").innerHTML = "";
+      $("progressWrap").innerHTML = "";
+      $("roomInput").value = "";
+      $("roomInput").focus();
+    }
+
+    // ---- listing ----
+    async function refresh() {
+      if (!currentRoom) return;
+      try {
+        const data = await api("/api/list?room=" + encodeURIComponent(currentRoom));
+        renderFiles(data.files || []);
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    function renderFiles(files) {
+      const list = $("fileList"), empty = $("emptyState");
+      list.innerHTML = "";
+      if (!files.length) { empty.classList.remove("hidden"); return; }
+      empty.classList.add("hidden");
+      files.sort((a, b) => a.name.localeCompare(b.name));
+      for (const f of files) {
+        const li = document.createElement("li");
+
+        const name = document.createElement("div");
+        name.className = "name";
+        const a = document.createElement("a");
+        a.href = "#";
+        a.textContent = f.name;
+        a.onclick = (ev) => { ev.preventDefault(); download(f.name); };
+        name.appendChild(a);
+
+        const size = document.createElement("div");
+        size.className = "size";
+        size.textContent = fmtSize(f.size);
+
+        li.append(name, size);
+        list.appendChild(li);
+      }
+    }
+
+    // ---- download ----
+    async function download(filename) {
+      try {
+        const data = await api(
+          "/api/download-url?room=" + encodeURIComponent(currentRoom) +
+          "&filename=" + encodeURIComponent(filename)
+        );
+        const a = document.createElement("a");
+        a.href = data.url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    // ---- upload ----
+    async function uploadFiles(fileList) {
+      const files = Array.from(fileList);
+      if (!files.length) return;
+      const wrap = $("progressWrap");
+
+      for (const file of files) {
+        const row = document.createElement("div");
+        row.textContent = "Uploading " + file.name + " — 0%";
+        wrap.appendChild(row);
+
+        try {
+          const { url } = await api("/api/upload-url", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ room: currentRoom, filename: file.name }),
+          });
+          await putToS3(url, file, (p) => {
+            row.textContent = "Uploading " + file.name + " — " + p + "%";
+          });
+          row.textContent = "Uploaded " + file.name;
+        } catch (e) {
+          row.className = "err";
+          row.textContent = file.name + " — failed: " + e.message;
+        }
+      }
+      setTimeout(() => { wrap.innerHTML = ""; }, 2500);
+      refresh();
+    }
+
+    // XHR gives real upload progress events (fetch does not).
+    function putToS3(url, file, onProgress) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("PUT", url);
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) resolve();
+          else reject(new Error("S3 upload failed (" + xhr.status + ")"));
+        };
+        xhr.onerror = () => reject(new Error("network error"));
+        xhr.send(file);
+      });
+    }
+
+    // ---- wiring ----
+    $("joinBtn").onclick = () => joinRoom($("roomInput").value);
+    $("roomInput").addEventListener("keydown", (e) => { if (e.key === "Enter") joinRoom($("roomInput").value); });
+    $("leaveBtn").onclick = leaveRoom;
+    $("refreshBtn").onclick = refresh;
+
+    const dz = $("dropzone"), fi = $("fileInput");
+    dz.onclick = () => fi.click();
+    fi.onchange = () => { uploadFiles(fi.files); fi.value = ""; };
+    dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drag"); });
+    dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dz.classList.remove("drag");
+      if (e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files);
+    });
+
+    // Deep link: /#room-code jumps straight into a room.
+    window.addEventListener("load", () => {
+      const hash = decodeURIComponent(location.hash.replace(/^#/, ""));
+      if (hash) { $("roomInput").value = hash; joinRoom(hash); }
+      else { $("roomInput").focus(); }
+    });
+  </script>
+</body>
+</html>

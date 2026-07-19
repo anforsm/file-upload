@@ -1,0 +1,7 @@
+/target
+**/*.rs.bk
+Cargo.lock.orig
+
+# build artifacts
+/bootstrap
+/lambda.zip

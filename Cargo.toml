@@ -1,0 +1,30 @@
+[package]
+name = "file-upload"
+version = "1.0.0"
+edition = "2021"
+
+# Best-in-class serverless: a single Rust Lambda behind a Function URL.
+# Actual file bytes travel browser <-> S3 directly via presigned URLs,
+# so this binary only serves the UI, signs URLs, and lists rooms.
+
+[[bin]]
+name = "bootstrap"
+path = "src/main.rs"
+
+[dependencies]
+lambda_http = "0.13"
+lambda_runtime = "0.13"
+tokio = { version = "1", features = ["macros"] }
+aws-config = { version = "1", features = ["behavior-version-latest"] }
+aws-sdk-s3 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
+
+[profile.release]
+opt-level = "z"     # optimize for size -> faster cold starts
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
