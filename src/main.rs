@@ -35,10 +35,40 @@ const ADMIN_HEADER: &str = "x-admin-password";
 
 struct AppState {
     s3: S3Client,
+    secrets: SecretsClient,
+    /// ARN of the Secrets Manager secret holding `{ "password": "..." }`.
+    secret_arn: String,
     bucket: String,
     ttl: Duration,
-    /// The admin password, read once from Secrets Manager on cold start.
-    admin_password: String,
+}
+
+impl AppState {
+    /// Fetch the admin password fresh from Secrets Manager on every call, so a
+    /// password change takes effect immediately with no redeploy or cold start.
+    async fn current_admin_password(&self) -> Result<String, ApiError> {
+        let resp = self
+            .secrets
+            .get_secret_value()
+            .secret_id(&self.secret_arn)
+            .send()
+            .await
+            .map_err(|e| ApiError::internal(format!("failed to read admin secret: {e}")))?;
+
+        let raw = resp
+            .secret_string()
+            .ok_or_else(|| ApiError::internal("admin secret has no string value"))?;
+
+        // The secret is a JSON document; pull out the "password" key.
+        let doc: serde_json::Value = serde_json::from_str(raw)
+            .map_err(|e| ApiError::internal(format!("admin secret is not valid JSON: {e}")))?;
+
+        let password = doc
+            .get("password")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| ApiError::internal("admin secret is missing the 'password' key"))?;
+
+        Ok(password.to_string())
+    }
 }
 
 #[tokio::main]
@@ -52,57 +82,28 @@ async fn main() -> Result<(), Error> {
         .or_else(|_| std::env::var("BUCKET_NAME"))
         .map_err(|_| Error::from("FILES_BUCKET (or BUCKET_NAME) environment variable is required"))?;
 
+    // The Function->Secret connection injects this ARN and grants GetSecretValue.
+    let secret_arn = std::env::var("ADMINPW_SECRET_ARN")
+        .map_err(|_| Error::from("ADMINPW_SECRET_ARN environment variable is required"))?;
+
     let ttl_secs = std::env::var("URL_TTL_SECS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(DEFAULT_TTL_SECS);
 
     let config = aws_config::load_from_env().await;
-    let s3 = S3Client::new(&config);
-
-    // Read the admin password from Secrets Manager once, at cold start. The
-    // Function->Secret connection injects the ARN and grants GetSecretValue.
-    let admin_password = load_admin_password(&SecretsClient::new(&config)).await?;
-
     let state = AppState {
-        s3,
+        s3: S3Client::new(&config),
+        secrets: SecretsClient::new(&config),
+        secret_arn,
         bucket,
         ttl: Duration::from_secs(ttl_secs),
-        admin_password,
     };
 
     // One AppState for the lifetime of this execution environment.
     let state: &'static AppState = Box::leak(Box::new(state));
 
     run(service_fn(move |req: Request| handler(state, req))).await
-}
-
-/// Fetch `{ "password": "..." }` from the secret named by `ADMINPW_SECRET_ARN`.
-async fn load_admin_password(secrets: &SecretsClient) -> Result<String, Error> {
-    let arn = std::env::var("ADMINPW_SECRET_ARN")
-        .map_err(|_| Error::from("ADMINPW_SECRET_ARN environment variable is required"))?;
-
-    let resp = secrets
-        .get_secret_value()
-        .secret_id(&arn)
-        .send()
-        .await
-        .map_err(|e| Error::from(format!("failed to read admin secret: {e}")))?;
-
-    let raw = resp
-        .secret_string()
-        .ok_or_else(|| Error::from("admin secret has no string value"))?;
-
-    // The secret is a JSON document; pull out the "password" key.
-    let doc: serde_json::Value = serde_json::from_str(raw)
-        .map_err(|e| Error::from(format!("admin secret is not valid JSON: {e}")))?;
-
-    let password = doc
-        .get("password")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| Error::from("admin secret is missing the 'password' key"))?;
-
-    Ok(password.to_string())
 }
 
 async fn handler(state: &'static AppState, req: Request) -> Result<Response<Body>, Error> {
@@ -119,7 +120,7 @@ async fn handler(state: &'static AppState, req: Request) -> Result<Response<Body
         ("GET", "/api/download-url") => download_url(state, &req).await,
 
         // Admin only.
-        ("GET", "/api/session") => admin_session(state, &req),
+        ("GET", "/api/session") => admin_session(state, &req).await,
         ("GET", "/api/rooms") => list_rooms(state, &req).await,
         ("POST", "/api/rooms/create") => create_room(state, &req).await,
         ("POST", "/api/rooms/delete") => delete_room(state, &req).await,
@@ -136,18 +137,20 @@ async fn handler(state: &'static AppState, req: Request) -> Result<Response<Body
 // ---------------------------------------------------------------------------
 
 /// Returns true if the request carries the correct admin password header.
-fn is_admin(state: &AppState, req: &Request) -> bool {
+/// Reads the current password from Secrets Manager on every call.
+async fn is_admin(state: &AppState, req: &Request) -> Result<bool, ApiError> {
     let supplied = req
         .headers()
         .get(ADMIN_HEADER)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    constant_time_eq(supplied.as_bytes(), state.admin_password.as_bytes())
+    let expected = state.current_admin_password().await?;
+    Ok(constant_time_eq(supplied.as_bytes(), expected.as_bytes()))
 }
 
 /// Require admin; otherwise a 401.
-fn require_admin(state: &AppState, req: &Request) -> Result<(), ApiError> {
-    if is_admin(state, req) {
+async fn require_admin(state: &AppState, req: &Request) -> Result<(), ApiError> {
+    if is_admin(state, req).await? {
         Ok(())
     } else {
         Err(ApiError::new(401, "admin password required"))
@@ -171,8 +174,8 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 // ---------------------------------------------------------------------------
 
 /// GET /api/session  ->  { admin: bool }  (lets the UI know if the stored password is valid)
-fn admin_session(state: &AppState, req: &Request) -> Result<Response<Body>, ApiError> {
-    json_ok(&json!({ "admin": is_admin(state, req) }))
+async fn admin_session(state: &AppState, req: &Request) -> Result<Response<Body>, ApiError> {
+    json_ok(&json!({ "admin": is_admin(state, req).await? }))
 }
 
 /// GET /api/list?room=CODE  ->  { files: [{ name, size, lastModified }] }
@@ -237,7 +240,7 @@ async fn upload_url(state: &AppState, req: &Request) -> Result<Response<Body>, A
     let filename = sanitize_filename(&parsed.filename)?;
 
     if !room_exists(state, &room).await? {
-        if is_admin(state, req) {
+        if is_admin(state, req).await? {
             write_room_marker(state, &room).await?;
         } else {
             return Err(ApiError::not_found("room not found"));
@@ -283,7 +286,7 @@ async fn download_url(state: &AppState, req: &Request) -> Result<Response<Body>,
 
 /// POST /api/delete  body: { room, filename }  ->  { deleted: true }   (admin only)
 async fn delete_file(state: &AppState, req: &Request) -> Result<Response<Body>, ApiError> {
-    require_admin(state, req)?;
+    require_admin(state, req).await?;
 
     #[derive(serde::Deserialize)]
     struct Req {
@@ -312,7 +315,7 @@ async fn delete_file(state: &AppState, req: &Request) -> Result<Response<Body>, 
 
 /// GET /api/rooms  ->  { rooms: [{ code, files }] }   (admin only)
 async fn list_rooms(state: &AppState, req: &Request) -> Result<Response<Body>, ApiError> {
-    require_admin(state, req)?;
+    require_admin(state, req).await?;
 
     // List everything under rooms/ and tally per-room file counts.
     let mut counts: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
@@ -369,7 +372,7 @@ async fn list_rooms(state: &AppState, req: &Request) -> Result<Response<Body>, A
 
 /// POST /api/rooms/create  body: { room }  ->  { created: true }   (admin only)
 async fn create_room(state: &AppState, req: &Request) -> Result<Response<Body>, ApiError> {
-    require_admin(state, req)?;
+    require_admin(state, req).await?;
 
     #[derive(serde::Deserialize)]
     struct Req {
@@ -386,7 +389,7 @@ async fn create_room(state: &AppState, req: &Request) -> Result<Response<Body>, 
 /// POST /api/rooms/delete  body: { room }  ->  { deleted: N }   (admin only)
 /// Deletes every object under the room, including the marker.
 async fn delete_room(state: &AppState, req: &Request) -> Result<Response<Body>, ApiError> {
-    require_admin(state, req)?;
+    require_admin(state, req).await?;
 
     #[derive(serde::Deserialize)]
     struct Req {
