@@ -11,6 +11,7 @@
       --line: #e5e7eb;
       --accent: #2563eb;
       --accent-hover: #1d4ed8;
+      --danger: #b91c1c;
       --bg: #fff;
     }
     * { box-sizing: border-box; }
@@ -31,7 +32,7 @@
 
     label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
 
-    input[type="text"] {
+    input[type="text"], input[type="password"] {
       font: inherit;
       padding: 9px 12px;
       border: 1px solid var(--line);
@@ -41,7 +42,7 @@
       width: 100%;
       transition: border-color 0.15s;
     }
-    input[type="text"]:focus { outline: none; border-color: var(--accent); }
+    input[type="text"]:focus, input[type="password"]:focus { outline: none; border-color: var(--accent); }
 
     button {
       font: inherit;
@@ -58,14 +59,22 @@
       background: none; border: none; color: var(--accent);
       padding: 0; font-weight: 400; font-size: 0.9rem; cursor: pointer;
     }
-    button.link:hover { text-decoration: underline; }
+    button.link:hover { text-decoration: underline; background: none; }
 
     .join-row { display: flex; gap: 8px; align-items: flex-end; }
     .join-row > div { flex: 1; }
+    .field { margin-top: 14px; }
 
-    .room-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 24px; }
+    .admin-flag {
+      display: inline-block; margin-left: 8px; font-size: 0.72rem; font-weight: 600;
+      color: var(--accent); border: 1px solid var(--accent); border-radius: 20px;
+      padding: 1px 9px; vertical-align: middle;
+    }
+
+    .room-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
     .room-head .who { color: var(--muted); font-size: 0.9rem; }
     .room-head .who b { color: var(--text); }
+    .room-head .actions { display: flex; gap: 14px; flex: none; }
 
     .drop {
       border: 1px dashed var(--line);
@@ -82,7 +91,7 @@
 
     .progress { margin-top: 12px; color: var(--muted); font-size: 0.9rem; }
     .progress div { margin-top: 4px; font-variant-numeric: tabular-nums; }
-    .progress .err { color: #b91c1c; }
+    .progress .err { color: var(--danger); }
 
     section { margin-top: 40px; }
     .section-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
@@ -95,52 +104,93 @@
     }
     li:last-child { border-bottom: none; }
     li .name { flex: 1; min-width: 0; word-break: break-word; }
+    li .actions { display: flex; align-items: center; gap: 14px; flex: none; }
     li .size { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    li .del { color: var(--muted); }
+    li .del:hover { color: var(--danger); }
+    li .count { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
     .empty { color: var(--muted); padding: 8px 0; }
+    .notice { color: var(--muted); padding: 12px 0; }
+    .notice b { color: var(--text); }
     .hidden { display: none !important; }
   </style>
 </head>
 <body>
   <h1>Room Files</h1>
-  <p class="lede">Enter a room code to share files. Everyone with the same code sees the same files.</p>
+  <p class="lede">Enter a room code to share files. Everyone with the code can upload and download; only an admin can create or remove rooms.</p>
 
   <!-- Join -->
   <div id="joinPanel">
     <div class="join-row">
       <div>
-        <label for="roomInput">Room code</label>
+        <label for="roomInput">Room code <button class="link" id="generateBtn" type="button" title="Generate a random code (admin, for a new room)">· generate one</button></label>
         <input type="text" id="roomInput" autocomplete="off" spellcheck="false" placeholder="e.g. team-photos">
       </div>
       <button id="joinBtn">Enter</button>
     </div>
+    <div class="field">
+      <label for="pwInput">Admin password <span style="font-weight:400">— only needed to create rooms, delete, or manage all rooms</span></label>
+      <input type="password" id="pwInput" autocomplete="current-password" placeholder="leave blank to just upload/download">
+    </div>
+    <p class="field" id="adminHint" style="margin:0"></p>
+    <div class="field" id="adminEntry"></div>
+  </div>
+
+  <!-- Admin: all rooms -->
+  <div id="adminView" class="hidden">
+    <div class="room-head">
+      <span class="who">All rooms <span class="admin-flag">ADMIN</span></span>
+      <div class="actions">
+        <button class="link" id="newRoomBtn" type="button">New room</button>
+        <button class="link" id="adminRefreshBtn" type="button">Refresh</button>
+        <button class="link" id="adminBackBtn" type="button">Back</button>
+      </div>
+    </div>
+    <ul id="roomList"></ul>
+    <p class="empty hidden" id="roomsEmpty">No rooms yet. Create one above.</p>
   </div>
 
   <!-- Room -->
   <div id="roomView" class="hidden">
     <div class="room-head">
-      <span class="who">Room <b id="roomBadge"></b></span>
-      <button class="link" id="leaveBtn">Leave</button>
-    </div>
-
-    <div class="drop" id="dropzone">
-      <p><b>Choose files</b> or drag &amp; drop them here</p>
-    </div>
-    <input type="file" id="fileInput" multiple class="hidden">
-    <div class="progress" id="progressWrap"></div>
-
-    <section>
-      <div class="section-head">
-        <h2>Files</h2>
-        <button class="link" id="refreshBtn">Refresh</button>
+      <span class="who">Room <b id="roomBadge"></b><span class="admin-flag hidden" id="roomAdminFlag">ADMIN</span></span>
+      <div class="actions">
+        <button class="link hidden" id="allRoomsBtn" type="button">All rooms</button>
+        <button class="link hidden" id="deleteRoomBtn" type="button">Delete room</button>
+        <button class="link" id="leaveBtn" type="button">Leave</button>
       </div>
-      <ul id="fileList"></ul>
-      <p class="empty hidden" id="emptyState">No files yet.</p>
-    </section>
+    </div>
+
+    <div id="notFound" class="notice hidden">
+      <b>Room not found.</b> This room doesn’t exist yet — only an admin can create it. Enter the admin password on the previous screen, then create the room.
+    </div>
+
+    <div id="roomBody">
+      <div class="drop" id="dropzone">
+        <p><b>Choose files</b> or drag &amp; drop them here</p>
+      </div>
+      <input type="file" id="fileInput" multiple class="hidden">
+      <div class="progress" id="progressWrap"></div>
+
+      <section>
+        <div class="section-head">
+          <h2>Files</h2>
+          <button class="link" id="refreshBtn" type="button">Refresh</button>
+        </div>
+        <ul id="fileList"></ul>
+        <p class="empty hidden" id="emptyState">No files yet.</p>
+      </section>
+    </div>
   </div>
 
   <script>
     const $ = (id) => document.getElementById(id);
+    const PW_KEY = "roomfiles.adminpw";
+
     let currentRoom = null;
+    let isAdmin = false;                       // does the stored password check out?
+    let adminPassword = localStorage.getItem(PW_KEY) || "";
 
     // ---- helpers ----
     function fmtSize(b) {
@@ -151,51 +201,131 @@
       return n.toFixed(1) + " " + u[i];
     }
 
+    // Build request headers, attaching the admin password when we have one.
+    function authHeaders(extra) {
+      const h = Object.assign({}, extra || {});
+      if (adminPassword) h["X-Admin-Password"] = adminPassword;
+      return h;
+    }
+
     async function api(path, options) {
-      const res = await fetch(path, options);
+      const opts = Object.assign({}, options);
+      opts.headers = authHeaders(opts.headers);
+      const res = await fetch(path, opts);
       if (!res.ok) {
         let msg = "Request failed (" + res.status + ")";
         try { const j = await res.json(); if (j.error) msg = j.error; } catch (_) {}
-        throw new Error(msg);
+        const err = new Error(msg);
+        err.status = res.status;
+        throw err;
       }
       return res.json();
     }
 
+    // Ask the server whether the stored password is a valid admin password.
+    async function checkAdmin() {
+      if (!adminPassword) { isAdmin = false; return false; }
+      try {
+        const s = await api("/api/session");
+        isAdmin = !!s.admin;
+      } catch (_) { isAdmin = false; }
+      return isAdmin;
+    }
+
+    // ---- join screen ----
+    async function refreshAdminHint() {
+      const hint = $("adminHint"), entry = $("adminEntry");
+      await checkAdmin();
+      if (adminPassword && isAdmin) {
+        hint.innerHTML = 'Signed in as admin. <button class="link" id="signOutBtn" type="button">Sign out</button>';
+        $("signOutBtn").onclick = signOut;
+        entry.innerHTML = '<button id="manageBtn" type="button">Manage all rooms</button>';
+        $("manageBtn").onclick = openAdminView;
+      } else if (adminPassword && !isAdmin) {
+        hint.innerHTML = '<span style="color:var(--danger)">That admin password is not correct.</span> <button class="link" id="signOutBtn" type="button">Clear</button>';
+        $("signOutBtn").onclick = signOut;
+        entry.innerHTML = "";
+      } else {
+        hint.innerHTML = "";
+        entry.innerHTML = "";
+      }
+    }
+
+    function signOut() {
+      adminPassword = "";
+      isAdmin = false;
+      localStorage.removeItem(PW_KEY);
+      $("pwInput").value = "";
+      refreshAdminHint();
+    }
+
     // ---- room lifecycle ----
-    function joinRoom(code) {
+    async function joinRoom(code) {
       const room = (code || "").trim();
       if (!room) { alert("Enter a room code"); return; }
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(room)) {
         alert("Room code may only contain letters, digits, - and _");
         return;
       }
+
+      // Adopt any password typed into the field, and validate it.
+      const typed = $("pwInput").value.trim();
+      if (typed) { adminPassword = typed; localStorage.setItem(PW_KEY, typed); }
+      await checkAdmin();
+
       currentRoom = room;
       location.hash = encodeURIComponent(room);
-      $("joinPanel").classList.add("hidden");
-      $("roomView").classList.remove("hidden");
-      $("roomBadge").textContent = room;
+      showRoomView();
       refresh();
+    }
+
+    function showRoomView() {
+      $("joinPanel").classList.add("hidden");
+      $("adminView").classList.add("hidden");
+      $("roomView").classList.remove("hidden");
+      $("roomBadge").textContent = currentRoom;
+      $("roomAdminFlag").classList.toggle("hidden", !isAdmin);
+      // Admin-only controls in the room header.
+      $("deleteRoomBtn").classList.toggle("hidden", !isAdmin);
+      $("allRoomsBtn").classList.toggle("hidden", !isAdmin);
     }
 
     function leaveRoom() {
       currentRoom = null;
       location.hash = "";
       $("roomView").classList.add("hidden");
+      $("adminView").classList.add("hidden");
       $("joinPanel").classList.remove("hidden");
       $("fileList").innerHTML = "";
       $("progressWrap").innerHTML = "";
       $("roomInput").value = "";
+      refreshAdminHint();
       $("roomInput").focus();
     }
 
-    // ---- listing ----
+    // ---- room file listing ----
     async function refresh() {
       if (!currentRoom) return;
       try {
         const data = await api("/api/list?room=" + encodeURIComponent(currentRoom));
+        $("notFound").classList.add("hidden");
+        $("roomBody").classList.remove("hidden");
         renderFiles(data.files || []);
       } catch (e) {
-        alert(e.message);
+        if (e.status === 404) {
+          // Room doesn't exist.
+          $("roomBody").classList.add("hidden");
+          $("notFound").classList.remove("hidden");
+          // If admin, offer to create it.
+          if (isAdmin && !$("notFound").dataset.wired) {
+            $("notFound").innerHTML =
+              '<b>Room not found.</b> Create it to start sharing files here. ' +
+              '<button class="link" id="createHereBtn" type="button">Create room</button>';
+            $("createHereBtn").onclick = () => createRoom(currentRoom);
+          }
+        } else {
+          alert(e.message);
+        }
       }
     }
 
@@ -216,11 +346,25 @@
         a.onclick = (ev) => { ev.preventDefault(); download(f.name); };
         name.appendChild(a);
 
-        const size = document.createElement("div");
+        const actions = document.createElement("div");
+        actions.className = "actions";
+
+        const size = document.createElement("span");
         size.className = "size";
         size.textContent = fmtSize(f.size);
+        actions.appendChild(size);
 
-        li.append(name, size);
+        // Delete is admin-only.
+        if (isAdmin) {
+          const del = document.createElement("button");
+          del.className = "link del";
+          del.type = "button";
+          del.textContent = "Delete";
+          del.onclick = () => deleteFile(f.name);
+          actions.appendChild(del);
+        }
+
+        li.append(name, actions);
         list.appendChild(li);
       }
     }
@@ -238,6 +382,21 @@
         document.body.appendChild(a);
         a.click();
         a.remove();
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    // ---- delete file (admin) ----
+    async function deleteFile(filename) {
+      if (!confirm("Delete " + filename + "?")) return;
+      try {
+        await api("/api/delete", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ room: currentRoom, filename }),
+        });
+        refresh();
       } catch (e) {
         alert(e.message);
       }
@@ -290,11 +449,125 @@
       });
     }
 
+    // ---- admin: rooms ----
+    async function createRoom(code) {
+      const room = (code || "").trim();
+      if (!room) { alert("Enter a room code"); return; }
+      try {
+        await api("/api/rooms/create", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ room }),
+        });
+        currentRoom = room;
+        location.hash = encodeURIComponent(room);
+        showRoomView();
+        refresh();
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    async function deleteRoom(code) {
+      if (!confirm("Delete room “" + code + "” and ALL its files? This cannot be undone.")) return;
+      try {
+        await api("/api/rooms/delete", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ room: code }),
+        });
+        // If we were inside that room, go back to the admin view.
+        if (currentRoom === code) { currentRoom = null; location.hash = ""; }
+        openAdminView();
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    async function openAdminView() {
+      if (!(await checkAdmin())) { alert("Admin password required"); return; }
+      $("joinPanel").classList.add("hidden");
+      $("roomView").classList.add("hidden");
+      $("adminView").classList.remove("hidden");
+      loadRooms();
+    }
+
+    async function loadRooms() {
+      try {
+        const data = await api("/api/rooms");
+        renderRooms(data.rooms || []);
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    function renderRooms(rooms) {
+      const list = $("roomList"), empty = $("roomsEmpty");
+      list.innerHTML = "";
+      if (!rooms.length) { empty.classList.remove("hidden"); return; }
+      empty.classList.add("hidden");
+      rooms.sort((a, b) => a.code.localeCompare(b.code));
+      for (const r of rooms) {
+        const li = document.createElement("li");
+
+        const name = document.createElement("div");
+        name.className = "name";
+        const a = document.createElement("a");
+        a.href = "#";
+        a.textContent = r.code;
+        a.onclick = (ev) => { ev.preventDefault(); currentRoom = r.code; location.hash = encodeURIComponent(r.code); showRoomView(); refresh(); };
+        name.appendChild(a);
+
+        const actions = document.createElement("div");
+        actions.className = "actions";
+
+        const count = document.createElement("span");
+        count.className = "count";
+        count.textContent = r.files + (r.files === 1 ? " file" : " files");
+
+        const del = document.createElement("button");
+        del.className = "link del";
+        del.type = "button";
+        del.textContent = "Delete";
+        del.onclick = () => deleteRoom(r.code);
+
+        actions.append(count, del);
+        li.append(name, actions);
+        list.appendChild(li);
+      }
+    }
+
+    // ---- room code generator ----
+    // Readable code: two short words + a number, e.g. "brave-otter-42".
+    function generateRoomCode() {
+      const adjectives = ["brave", "calm", "swift", "bright", "quiet", "bold", "keen", "warm", "clever", "lucky"];
+      const nouns = ["otter", "falcon", "cedar", "river", "maple", "comet", "harbor", "meadow", "willow", "ember"];
+      const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+      const num = Math.floor(Math.random() * 90) + 10; // 10-99
+      return pick(adjectives) + "-" + pick(nouns) + "-" + num;
+    }
+
     // ---- wiring ----
     $("joinBtn").onclick = () => joinRoom($("roomInput").value);
     $("roomInput").addEventListener("keydown", (e) => { if (e.key === "Enter") joinRoom($("roomInput").value); });
+    $("pwInput").addEventListener("keydown", (e) => { if (e.key === "Enter") joinRoom($("roomInput").value); });
+    $("pwInput").addEventListener("change", () => {
+      const v = $("pwInput").value.trim();
+      if (v) { adminPassword = v; localStorage.setItem(PW_KEY, v); refreshAdminHint(); }
+    });
+    $("generateBtn").onclick = () => { $("roomInput").value = generateRoomCode(); $("roomInput").focus(); };
+
     $("leaveBtn").onclick = leaveRoom;
     $("refreshBtn").onclick = refresh;
+    $("allRoomsBtn").onclick = openAdminView;
+    $("deleteRoomBtn").onclick = () => deleteRoom(currentRoom);
+
+    $("adminRefreshBtn").onclick = loadRooms;
+    $("adminBackBtn").onclick = leaveRoom;
+    $("newRoomBtn").onclick = () => {
+      const code = prompt("New room code (letters, digits, - and _):", generateRoomCode());
+      if (code) createRoom(code.trim());
+    };
 
     const dz = $("dropzone"), fi = $("fileInput");
     dz.onclick = () => fi.click();
@@ -308,9 +581,11 @@
     });
 
     // Deep link: /#room-code jumps straight into a room.
-    window.addEventListener("load", () => {
+    window.addEventListener("load", async () => {
+      if ($("pwInput") && adminPassword) $("pwInput").value = adminPassword;
+      await refreshAdminHint();
       const hash = decodeURIComponent(location.hash.replace(/^#/, ""));
-      if (hash) { $("roomInput").value = hash; joinRoom(hash); }
+      if (hash) { currentRoom = hash; showRoomView(); refresh(); }
       else { $("roomInput").focus(); }
     });
   </script>

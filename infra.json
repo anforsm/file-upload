@@ -25,6 +25,11 @@
       "type": "Bucket"
     },
     {
+      "name": "adminpw",
+      "type": "Secret",
+      "keys": ["password"]
+    },
+    {
       "name": "api",
       "type": "Function",
       "runtime": "provided.al2023",
@@ -54,6 +59,10 @@
     {
       "from": "api",
       "to": "files"
+    },
+    {
+      "from": "api",
+      "to": "adminpw"
     },
     {
       "from": "spawned-app",
